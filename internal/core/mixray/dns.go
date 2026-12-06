@@ -47,13 +47,9 @@ func (d *bootstrapDNS) ExchangeContext(ctx context.Context, query *dns.Msg) (*dn
 	if xray.IsBootstrapLookup(ctx) {
 		return d.provider.ExchangeContext(ctx, query)
 	}
-	normal := xray.WithBootstrapLookup(ctx)
-	if ctx.Value(probeDNSLookup{}) != nil {
-		var cancel context.CancelFunc
-		normal, cancel = context.WithTimeout(normal, 2*time.Second)
-		defer cancel()
-	}
+	normal, cancel := context.WithTimeout(xray.WithBootstrapLookup(ctx), 2*time.Second)
 	answer, err := d.normal.ExchangeContext(normal, query)
+	cancel()
 	if err == nil || ctx.Err() != nil || !uplink.Recoverable(err) {
 		return answer, err
 	}

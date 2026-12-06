@@ -1695,6 +1695,34 @@ func TestDownloadDirectRuleDialsTheResolvedDestination(t *testing.T) {
 	}
 }
 
+func TestApplicationDNSRecoversWhenExitHostnameLookupStalls(t *testing.T) {
+	provider := testdns.Serve(t, "127.0.0.1:0", "127.0.0.1")
+	previousNetwork, previousServers := shared.uplink, defaultNameservers
+	shared.uplink = uplink.Network{Discover: func(context.Context) ([]uplink.Link, error) {
+		return []uplink.Link{{Name: "lo", Addresses: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")}, DNS: []netip.AddrPort{provider}}}, nil
+	}}
+	t.Cleanup(func() { shared.uplink, defaultNameservers = previousNetwork, previousServers })
+	const exitHost = "exit.example"
+	defaultNameservers = []string{serveDoH(t, func(ctx context.Context, question dns.Question) net.IP {
+		if question.Name == exitHost+"." {
+			<-ctx.Done()
+			return nil
+		}
+		return net.IPv4(192, 0, 2, 1)
+	})}
+	forward := connectProxy(t, nil)
+	cfg := testConfig()
+	cfg.ActiveExit = "Exit"
+	cfg.Profile.Proxies = append(cfg.Profile.Proxies, core.Proxy{Name: "Exit", Type: "http", Options: map[string]any{
+		"server": exitHost, "port": forward.Listener.Addr().(*net.TCPAddr).Port,
+	}})
+	running(t, cfg)
+	ips, err := resolver.DefaultResolver.LookupIPv4(t.Context(), "application.example")
+	if err != nil || !slices.Equal(ips, []netip.Addr{netip.MustParseAddr("192.0.2.1")}) {
+		t.Fatalf("application DNS through the exit = %v, %v", ips, err)
+	}
+}
+
 func connectProxy(t *testing.T, hosts map[string]string) *httptest.Server {
 	t.Helper()
 	var (
