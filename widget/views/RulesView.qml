@@ -295,7 +295,7 @@ ColumnLayout {
     section: "categoryTarget"
     pickerHost: pickerDock
     placeholderText: "Target for the whole category"
-    choices: Model.ruleTargets(view.panel.visibleGroups)
+    choices: view.panel.routingTargets
     value: ""
     onSelected: function(value) { view.service.categoryAction("target", view.panel.categoryTarget, value) }
   }
