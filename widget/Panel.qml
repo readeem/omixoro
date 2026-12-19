@@ -130,11 +130,13 @@ Panel {
     return at ? "tested " + Model.relativeSince(at, nowMs) : "not tested yet"
   }
 
+  readonly property var routingTargets: Model.ruleTargets(visibleGroups, omixoro.exits)
   readonly property var ruleTargets: {
-    var targets = ruleType === "SUB-RULE"
-      ? omixoro.subRules.map(function(name) { return { value: name, label: name, description: "sub-rule" } }) : Model.ruleTargets(visibleGroups, omixoro.exits)
+    const targets = ruleType === "SUB-RULE"
+      ? omixoro.subRules.map(function(name) { return { value: name, label: name, description: "sub-rule" } })
+      : routingTargets
     if (editingRule > 0 && savedRuleTarget !== "" && !targets.some(function(target) { return target.value === savedRuleTarget }))
-      targets.push({ value: savedRuleTarget, label: savedRuleTarget, description: "unavailable in this subscription" })
+      return targets.concat({ value: savedRuleTarget, label: savedRuleTarget, description: "unavailable in this subscription" })
     return targets
   }
   readonly property string ruleType: Model.RULE_TYPES[Math.max(0, Math.min(ruleTypeIndex, Model.RULE_TYPES.length - 1))]

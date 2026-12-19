@@ -386,9 +386,7 @@ function readGroup(entry) {
   }
 }
 
-// Everything a rule can send traffic to, as dropdown options: the built-ins,
-// then the groups, then every config the groups list, once each. A name with a
-// comma cannot be written into a rule, so it is left out.
+// A name with a comma cannot be written into a rule.
 function ruleTargets(groups, exits) {
   var out = [{ value: "DIRECT", label: "DIRECT", description: "built-in" },
     { value: "REJECT", label: "REJECT", description: "built-in" }]
@@ -399,9 +397,8 @@ function ruleTargets(groups, exits) {
     seen.add(name)
     out.push({ value: name, label: name, description: description })
   }
-  var exitList = Array.isArray(exits) ? exits : []
-  for (i = 0; i < exitList.length; i++) {
-    var ex = exitList[i]
+  for (i = 0; i < exits.length; i++) {
+    var ex = exits[i]
     var desc = ex.available ? "exit" : (ex.failClosed ? "exit · fail-closed" : "exit · unavailable")
     add(text(ex.name), desc)
   }

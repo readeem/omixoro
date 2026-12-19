@@ -229,13 +229,14 @@ test("the rule tester uses the effective destination of a fail-closed exit", () 
   }
 })
 
-test("rule targets list the built-ins, then groups, then every config once", () => {
+test("rule targets list built-ins, exits, groups and configs once in that order", () => {
   const groups = [
     { name: "Proxy", all: ["Auto", "🇩🇪 Berlin", "DIRECT"] },
     { name: "Auto", all: ["🇩🇪 Berlin", "🇯🇵 Tokyo", "constructor", "DIRECT,no-resolve"] }
   ]
-  assert.deepEqual(Model.ruleTargets(groups).map(t => t.value + ":" + t.description),
-    ["DIRECT:built-in", "REJECT:built-in", "Proxy:group", "Auto:group", "🇩🇪 Berlin:config", "🇯🇵 Tokyo:config",
+  const exits = [{ name: "Office", available: true }]
+  assert.deepEqual(Model.ruleTargets(groups, exits).map(t => t.value + ":" + t.description),
+    ["DIRECT:built-in", "REJECT:built-in", "Office:exit", "Proxy:group", "Auto:group", "🇩🇪 Berlin:config", "🇯🇵 Tokyo:config",
       "constructor:config"])
 })
 

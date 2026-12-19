@@ -354,9 +354,6 @@ ShellRoot {
       { name: "single-click activation finishes", until: function() {
           return panel.service.activeExit === "Office exit" && !panel.service.busy
         }, then: function() {
-          panel.service.removeExit("Office exit")
-        } },
-      { until: function() { return panel.service.exits.length === 0 && !panel.service.busy }, then: function() {
           testRoot.parkPointer()
           panel.openView("rules")
         } },
@@ -471,6 +468,7 @@ ShellRoot {
       { name: "rule picker", until: function() { return panel.activeSelector !== null && panel.activeSelector.field.activeFocus }, then: function() {
           t.check(panel.activeSelector.choices.some(function(c) { return c.value === "REJECT" }), true,
             "rules include their built-in destinations")
+          t.check(panel.activeSelector.choices.some(c => c.value === "Office exit"), true, "individual rules offer custom exits")
           testRoot.type("Streaming")
           testRoot.key(Qt.Key_Return)
         } },
@@ -608,11 +606,24 @@ ShellRoot {
         } },
       { name: "bulk destination picker", until: function() { return panel.activeSelector !== null && panel.activeSelector.field.activeFocus }, then: function() {
           t.check(panel.activeSelector.section, "categoryTarget", "bulk targeting uses the shared bottom picker")
+          t.check(panel.activeSelector.choices.some(c => c.value === "Office exit"), true, "categories offer custom exits")
+          testRoot.type("Office exit")
+          testRoot.key(Qt.Key_Return)
+        } },
+      { name: "category routed through a custom exit", until: function() {
+          return !panel.service.ruleSaving && panel.service.rules[4].target === "Office exit"
+        }, then: function() {
+          testRoot.clickObject("categoryTarget-" + testRoot.categoryId)
+        } },
+      { until: function() { return panel.activeSelector !== null && panel.activeSelector.field.activeFocus }, then: function() {
           testRoot.type("REJECT")
           testRoot.key(Qt.Key_Return)
         } },
       { until: function() { return !panel.service.ruleSaving && panel.service.rules[4].target === "REJECT" }, then: function() {
           t.check(panel.service.rules[4].disabled, false, "retargeting preserves the rule toggle")
+          panel.service.removeExit("Office exit")
+        } },
+      { until: function() { return panel.service.exits.length === 0 && !panel.service.busy }, then: function() {
           t.check(testRoot.clickObject("categoryRename-" + testRoot.categoryId), true, "the category rename action is clickable")
         } },
       { until: function() { return panel.categoryEditing === testRoot.categoryId && panel.editing !== null }, then: function() {
