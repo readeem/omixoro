@@ -1,12 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "security:gomodIndirectSecurityUpdates"
+  ],
   "baseBranchPatterns": ["next"],
-  "packageRules": [
-    {
-      "matchManagers": ["gomod"],
-      "matchDepTypes": ["indirect"],
-      "enabled": true
-    }
-  ]
+  "useBaseBranchConfig": "merge",
+  "osvVulnerabilityAlerts": true,
+  "postUpdateOptions": ["gomodTidy"]
 }
