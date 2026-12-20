@@ -5,8 +5,8 @@ lockfile = true
 locked = true
 
 [tools]
-go = "1.27.4"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+go = "1.27.5"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 [env]
 # The release build: gVisor for TUN without redirect, and no EasyTier, which JITs.
