@@ -52,9 +52,13 @@ func TestTUNShape(t *testing.T) {
 		}
 		tun := raw.Tun
 		if !tun.Enable || tun.Device != tunDevice || !tun.AutoRoute || tun.AutoRedirect != tc.redirect ||
+			!tun.GSO || tun.GSOMaxSize != tunGSOMaxSize ||
 			tun.Stack != tc.stack || tun.IPRoute2RuleIndex != tc.ruleIndex ||
 			!slices.Equal(tun.RouteExcludeAddress, bypass) || !slices.Equal(tun.ExcludeInterface, []string{tailscaleInterface}) {
 			t.Errorf("redirect=%v tailnet=%v: tun = %+v", tc.redirect, tc.tailnet, tun)
+		}
+		if raw.KeepAliveIdle != keepAliveIdle || raw.KeepAliveInterval != keepAliveInterval {
+			t.Errorf("keepalive = %d/%d, want %d/%d", raw.KeepAliveIdle, raw.KeepAliveInterval, keepAliveIdle, keepAliveInterval)
 		}
 	}
 }

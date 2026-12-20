@@ -47,6 +47,7 @@ type config struct {
 	stateDir         string
 	transport        http.RoundTripper
 	refreshEvery     time.Duration
+	refreshPoll      bool
 	now              func() time.Time
 	downloadLimit    int64
 }
@@ -99,7 +100,12 @@ func WithTransport(t http.RoundTripper) ConfigOpt {
 // WithRefreshCheck is how often the daemon looks for subscriptions due a
 // refresh and geodata due an update.
 func WithRefreshCheck(d time.Duration) ConfigOpt {
-	return func(c *config) { set(&c.refreshEvery, d, d > 0) }
+	return func(c *config) {
+		if d > 0 {
+			c.refreshEvery = d
+			c.refreshPoll = true
+		}
+	}
 }
 
 // WithDownloadLimit bounds the bytes one subscription downloads, its
@@ -110,7 +116,12 @@ func WithDownloadLimit(n int64) ConfigOpt {
 
 // WithClock replaces time.Now for refresh deadlines.
 func WithClock(now func() time.Time) ConfigOpt {
-	return func(c *config) { set(&c.now, now, now != nil) }
+	return func(c *config) {
+		if now != nil {
+			c.now = now
+			c.refreshPoll = true
+		}
+	}
 }
 
 // WithGroupsRefresh is how often the groups stream is checked for changes
@@ -177,6 +188,9 @@ type server struct {
 	pubMu      sync.Mutex
 	lastPushed map[string][]byte
 	lastStatus protocol.Status
+
+	streamWake  chan struct{}
+	refreshWake chan struct{}
 }
 
 var _ Daemon = (*server)(nil)
@@ -211,14 +225,16 @@ func New(c core.Core, opts ...ConfigOpt) (Daemon, error) {
 		return nil, err
 	}
 	d := &server{
-		core:       c,
-		cfg:        cfg,
-		log:        cfg.log,
-		store:      store,
-		downloads:  map[string]*pendingDownload{},
-		state:      protocol.StateStopped,
-		sessions:   map[*session]struct{}{},
-		lastPushed: map[string][]byte{},
+		core:        c,
+		cfg:         cfg,
+		log:         cfg.log,
+		store:       store,
+		downloads:   map[string]*pendingDownload{},
+		state:       protocol.StateStopped,
+		sessions:    map[*session]struct{}{},
+		lastPushed:  map[string][]byte{},
+		streamWake:  make(chan struct{}, 1),
+		refreshWake: make(chan struct{}, 1),
 	}
 	if cfg.transport == nil {
 		network := uplink.Network{}
@@ -365,18 +381,88 @@ func (d *server) admit(ctx context.Context, conn net.Conn) {
 	d.mu.Lock()
 	delete(d.sessions, s)
 	d.mu.Unlock()
+	d.wakeStreams()
+}
+
+func (d *server) wakeStreams() {
+	select {
+	case d.streamWake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *server) wakeRefresh() {
+	select {
+	case d.refreshWake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *server) streamDemand() (needTick, needGroups bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	running := d.state == protocol.StateOn || d.state == protocol.StateDegraded
+	for s := range d.sessions {
+		if s.wants(protocol.StreamConnections) || (running && s.wants(protocol.StreamTraffic)) {
+			needTick = true
+		}
+		if running && s.wants(protocol.StreamGroups) {
+			needGroups = true
+		}
+		if needTick && needGroups {
+			return true, true
+		}
+	}
+	return needTick, needGroups
 }
 
 func (d *server) tick(ctx context.Context) {
-	t := time.NewTicker(d.cfg.tick)
-	defer t.Stop()
-	groups := time.NewTicker(d.cfg.groupsEvery)
-	defer groups.Stop()
+	var (
+		t      *time.Ticker
+		tC     <-chan time.Time
+		groups *time.Ticker
+		gC     <-chan time.Time
+	)
+	stopTick := func() {
+		if t != nil {
+			t.Stop()
+			t, tC = nil, nil
+		}
+	}
+	stopGroups := func() {
+		if groups != nil {
+			groups.Stop()
+			groups, gC = nil, nil
+		}
+	}
+	defer stopTick()
+	defer stopGroups()
+
+	syncTickers := func() {
+		needTick, needGroups := d.streamDemand()
+		if needTick && t == nil {
+			t = time.NewTicker(d.cfg.tick)
+			tC = t.C
+		} else if !needTick {
+			stopTick()
+		}
+		if needGroups && groups == nil {
+			groups = time.NewTicker(d.cfg.groupsEvery)
+			gC = groups.C
+		} else if !needGroups {
+			stopGroups()
+		}
+	}
+
+	syncTickers()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-groups.C:
+		case <-d.streamWake:
+			syncTickers()
+			continue
+		case <-gC:
 			// The core changes groups on its own too; a push goes out only
 			// when they differ from the last one.
 			if d.running() && d.listening(protocol.StreamGroups) {
@@ -385,7 +471,7 @@ func (d *server) tick(ctx context.Context) {
 				d.pubMu.Unlock()
 			}
 			continue
-		case <-t.C:
+		case <-tC:
 		}
 		if d.running() && d.listening(protocol.StreamTraffic) {
 			if v, err := d.core.Traffic(ctx); err == nil {

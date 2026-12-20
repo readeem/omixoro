@@ -1061,3 +1061,24 @@ func TestEmptyUserCategoriesAreRemovedOnApply(t *testing.T) {
 		t.Fatalf("empty category returned after restart: %+v", listed)
 	}
 }
+
+func TestStreamTickersStartOnDemand(t *testing.T) {
+	h := serve(t, os.Getuid(), daemon.WithTick(10*time.Millisecond), daemon.WithGroupsRefresh(10*time.Millisecond))
+	c := h.dial(t)
+	call[protocol.Status](t, c, protocol.OpStart, nil)
+
+	call[protocol.Empty](t, c, protocol.OpSubscribe, protocol.StreamsArgs{Streams: []string{protocol.StreamTraffic}})
+	var traffic protocol.Traffic
+	if err := json.Unmarshal(next(t, c, protocol.StreamTraffic), &traffic); err != nil {
+		t.Fatal(err)
+	}
+	if traffic.Down == 0 {
+		t.Fatalf("traffic = %+v, want non-zero download rate", traffic)
+	}
+
+	call[protocol.Empty](t, c, protocol.OpUnsubscribe, protocol.StreamsArgs{Streams: []string{protocol.StreamTraffic}})
+	call[protocol.Empty](t, c, protocol.OpSubscribe, protocol.StreamsArgs{Streams: []string{protocol.StreamTraffic}})
+	if err := json.Unmarshal(next(t, c, protocol.StreamTraffic), &traffic); err != nil {
+		t.Fatal(err)
+	}
+}

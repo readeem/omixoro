@@ -38,6 +38,11 @@ const (
 	// all. Without it, gVisor tunnels everything in userspace.
 	tunRedirectStack   = constant.TunMixed
 	tunCompatibleStack = constant.TunGvisor
+	// Coalesce TUN packets in kernel space and relax TCP keepalives from Go's
+	// 15s default so idle connections do not wake Wi-Fi and CPU continuously.
+	tunGSOMaxSize     = 65536
+	keepAliveIdle     = 60
+	keepAliveInterval = 30
 	// The global group, which global mode and Omixoro's own rules use.
 	globalGroup = "GLOBAL"
 )
@@ -82,6 +87,8 @@ func rawConfig(cfg core.Config) (*config.RawConfig, []protocol.Rule, error) {
 	raw.AllowLan = false
 	raw.LogLevel = log.WARNING
 	raw.FindProcessMode = process.FindProcessAlways
+	raw.KeepAliveIdle = keepAliveIdle
+	raw.KeepAliveInterval = keepAliveInterval
 	raw.Profile.StoreSelected = true
 	// Geodata comes from the daemon. Without a source, a missing file fails
 	// the config instead of mihomo fetching it as root.
@@ -112,6 +119,8 @@ func rawConfig(cfg core.Config) (*config.RawConfig, []protocol.Rule, error) {
 	raw.Tun.AutoRoute = true
 	raw.Tun.AutoDetectInterface = true
 	raw.Tun.AutoRedirect = cfg.TUNRedirect
+	raw.Tun.GSO = true
+	raw.Tun.GSOMaxSize = tunGSOMaxSize
 	raw.Tun.Stack = tunCompatibleStack
 	if cfg.TUNRedirect {
 		raw.Tun.Stack = tunRedirectStack

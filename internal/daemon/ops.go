@@ -356,6 +356,7 @@ func (d *server) subscribe(ctx context.Context, s *session, streams []string, on
 		}
 	}
 	d.mu.Unlock()
+	d.wakeStreams()
 	for _, stream := range fresh {
 		if slices.Contains(stateStreams, stream) {
 			d.publishLocked(ctx, stream, s)
@@ -384,6 +385,8 @@ func (d *server) setState(state, detail string) {
 	case protocol.StateStopped:
 		d.startedAt = 0
 	}
+	d.wakeStreams()
+	d.wakeRefresh()
 }
 
 func (d *server) start(ctx context.Context) (any, *protocol.Error) {
@@ -497,6 +500,7 @@ func (d *server) saveSettings(next state.Settings) *protocol.Error {
 		d.refreshCancel()
 	}
 	d.mu.Unlock()
+	d.wakeRefresh()
 	return nil
 }
 
