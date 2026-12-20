@@ -406,6 +406,7 @@ func (d *server) start(ctx context.Context) (any, *protocol.Error) {
 func (d *server) startLocked(ctx context.Context) *protocol.Error {
 	d.mu.Lock()
 	d.restorePending = false
+	d.restoreRetryAt = time.Time{}
 	d.mu.Unlock()
 	if d.running() {
 		return nil
@@ -462,6 +463,7 @@ func (d *server) stop(ctx context.Context) (any, *protocol.Error) {
 	defer d.opMu.Unlock()
 	d.mu.Lock()
 	d.restorePending = false
+	d.restoreRetryAt = time.Time{}
 	d.mu.Unlock()
 	if err := d.core.Stop(ctx); err != nil {
 		d.log.Error("stop the proxy", "err", err)

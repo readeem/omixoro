@@ -200,7 +200,7 @@ func (d *server) addSubscription(ctx context.Context, url string) (any, *protoco
 
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
-	now := d.cfg.now()
+	now := d.now()
 	usage := profile.ReadUsage(dl.header)
 	sub := state.Subscription{ID: state.NewID(), URL: url, UpdatedAt: ms(now), LastAttempt: ms(now),
 		IntervalSeconds: int64(profile.Interval(dl.header) / time.Second),
@@ -336,7 +336,7 @@ func (d *server) refresh(ctx context.Context, id string, manual bool) (any, *pro
 	if i < 0 {
 		return nil, fail(protocol.CodeNotFound, "the subscription was removed meanwhile")
 	}
-	if !manual && nextUpdate(sub) > ms(d.cfg.now()) {
+	if !manual && nextUpdate(sub) > ms(d.now()) {
 		return nil, nil
 	}
 
@@ -346,7 +346,7 @@ func (d *server) refresh(ctx context.Context, id string, manual bool) (any, *pro
 	if !manual && ctx.Err() != nil {
 		return nil, nil
 	}
-	now := d.cfg.now()
+	now := d.now()
 	interval := time.Duration(sub.IntervalSeconds) * time.Second
 	if derr != nil {
 		d.log.Warn("subscription refresh failed", "subscription", sub.Name, "err", derr.err.Message)
@@ -597,7 +597,7 @@ func (d *server) downloadGeodata(ctx context.Context, f core.GeodataFile) (strin
 	// The file's age is read against the daemon's clock, so it is stamped
 	// by that clock too.
 	if err == nil {
-		now := d.cfg.now()
+		now := d.now()
 		err = os.Chtimes(tmp.Name(), now, now)
 	}
 	if err != nil {
@@ -652,23 +652,37 @@ func geodataProfile(s state.Settings, p core.Profile, exits []protocol.ExitStatu
 // geodataAge and returns the earliest time any present file next falls due.
 // It checks a download against the rules current when it is put in place, not
 // those current when it began.
-func (d *server) refreshGeodata(ctx context.Context) time.Time {
+func (d *server) refreshGeodata(ctx context.Context, retryAt map[string]time.Time) time.Time {
 	d.mu.Lock()
 	s, p, exits := d.settings, d.profile, d.exitStatus
 	d.mu.Unlock()
-	p = geodataProfile(s, p, exits)
+	files := d.core.Geodata(geodataProfile(s, p, exits))
+	for path := range retryAt {
+		if !slices.ContainsFunc(files, func(f core.GeodataFile) bool { return f.Path == path }) {
+			delete(retryAt, path)
+		}
+	}
 	var nextDue time.Time
-	for _, f := range d.core.Geodata(p) {
+	consider := func(at time.Time) {
+		if nextDue.IsZero() || at.Before(nextDue) {
+			nextDue = at
+		}
+	}
+	for _, f := range files {
 		info, err := os.Stat(f.Path)
 		if err != nil {
+			delete(retryAt, f.Path)
 			continue
 		}
-		now := d.cfg.now()
+		now := d.now()
 		dueAt := info.ModTime().Add(geodataAge)
 		if now.Before(dueAt) {
-			if nextDue.IsZero() || dueAt.Before(nextDue) {
-				nextDue = dueAt
-			}
+			delete(retryAt, f.Path)
+			consider(dueAt)
+			continue
+		}
+		if retry := retryAt[f.Path]; !retry.IsZero() && now.Before(retry) {
+			consider(retry)
 			continue
 		}
 		tmp, err := d.downloadGeodata(ctx, f)
@@ -683,17 +697,17 @@ func (d *server) refreshGeodata(ctx context.Context) time.Time {
 			os.Remove(tmp)
 		}
 		if err != nil {
-			d.log.Warn("geodata update failed", "err", err)
-			retry := now.Add(d.cfg.refreshEvery)
-			if nextDue.IsZero() || retry.Before(nextDue) {
-				nextDue = retry
+			if ctx.Err() != nil {
+				return time.Time{}
 			}
+			d.log.Warn("geodata update failed", "err", err)
+			retry := d.now().Add(d.cfg.refreshEvery)
+			retryAt[f.Path] = retry
+			consider(retry)
 			continue
 		}
-		refreshed := d.cfg.now().Add(geodataAge)
-		if nextDue.IsZero() || refreshed.Before(nextDue) {
-			nextDue = refreshed
-		}
+		delete(retryAt, f.Path)
+		consider(d.now().Add(geodataAge))
 	}
 	return nextDue
 }
@@ -705,15 +719,19 @@ func (d *server) retryRestore(ctx context.Context) {
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	d.mu.Lock()
-	pending := d.restorePending
+	pending, retryAt := d.restorePending, d.restoreRetryAt
 	d.mu.Unlock()
 	if !pending {
+		return
+	}
+	if !retryAt.IsZero() && d.now().Before(retryAt) {
 		return
 	}
 	if err := d.startLocked(ctx); err != nil {
 		d.log.Warn("the proxy was on before the daemon stopped and does not start yet", "err", err.Message)
 		d.mu.Lock()
 		d.restorePending = true
+		d.restoreRetryAt = d.now().Add(d.cfg.refreshEvery)
 		d.mu.Unlock()
 	}
 }
@@ -723,25 +741,29 @@ func (d *server) nextRefreshDelay(now, nextGeo time.Time) (time.Duration, bool) 
 		return d.cfg.refreshEvery, true
 	}
 	d.mu.Lock()
-	restorePending := d.restorePending
+	restorePending, restoreRetryAt := d.restorePending, d.restoreRetryAt
 	running := d.state == protocol.StateOn || d.state == protocol.StateDegraded
 	autoRefresh := d.settings.SubscriptionUpdates && running
 	var earliest time.Time
+	consider := func(at time.Time) {
+		if !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
+			earliest = at
+		}
+	}
 	if restorePending {
-		earliest = now.Add(d.cfg.refreshEvery)
+		if restoreRetryAt.IsZero() {
+			consider(now.Add(d.cfg.refreshEvery))
+		} else {
+			consider(restoreRetryAt)
+		}
 	}
 	if autoRefresh {
 		for _, sub := range d.subs.List {
-			at := time.UnixMilli(nextUpdate(sub))
-			if earliest.IsZero() || at.Before(earliest) {
-				earliest = at
-			}
+			consider(time.UnixMilli(nextUpdate(sub)))
 		}
 	}
 	d.mu.Unlock()
-	if !nextGeo.IsZero() && (earliest.IsZero() || nextGeo.Before(earliest)) {
-		earliest = nextGeo
-	}
+	consider(nextGeo)
 	if earliest.IsZero() {
 		return 0, false
 	}
@@ -755,31 +777,18 @@ func (d *server) nextRefreshDelay(now, nextGeo time.Time) (time.Duration, bool) 
 // refreshLoop restores the proxy, refreshes subscriptions as they fall
 // due, and keeps geodata current.
 func (d *server) refreshLoop(ctx context.Context) {
-	var timer *time.Timer
-	stopTimer := func() {
-		if timer != nil {
-			timer.Stop()
-			timer = nil
-		}
-	}
-	defer stopTimer()
+	timer := newRefreshTimer(d.log)
+	defer timer.close()
+	geodataRetry := map[string]time.Time{}
 
 	for {
 		d.retryRestore(ctx)
 		d.refreshDue(ctx)
-		nextGeo := d.refreshGeodata(ctx)
+		nextGeo := d.refreshGeodata(ctx, geodataRetry)
 
-		stopTimer()
-		var timerC <-chan time.Time
-		if wait, ok := d.nextRefreshDelay(d.cfg.now(), nextGeo); ok {
-			timer = time.NewTimer(wait)
-			timerC = timer.C
-		}
-		select {
-		case <-ctx.Done():
+		wait, ok := d.nextRefreshDelay(d.now(), nextGeo)
+		if !timer.wait(ctx, d.refreshWake, wait, ok) {
 			return
-		case <-d.refreshWake:
-		case <-timerC:
 		}
 	}
 }
@@ -787,7 +796,7 @@ func (d *server) refreshLoop(ctx context.Context) {
 func (d *server) refreshDue(ctx context.Context) {
 	d.mu.Lock()
 	var due []string
-	now := ms(d.cfg.now())
+	now := ms(d.now())
 	if !d.settings.SubscriptionUpdates || (d.state != protocol.StateOn && d.state != protocol.StateDegraded) {
 		d.mu.Unlock()
 		return

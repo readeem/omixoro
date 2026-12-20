@@ -943,7 +943,11 @@ func TestGeodataIsDownloadedBeforeTheCoreNeedsIt(t *testing.T) {
 		t.Fatalf("a broken download replaced geodata with %q", b)
 	}
 	o.set("/geoip.metadb", page{body: "mmdb 2"})
-	waitFor(t, func() bool { b, _ := os.ReadFile(geoip); return string(b) == "mmdb 2" })
+	waitFor(t, func() bool {
+		h.clock.advance(time.Second)
+		b, _ := os.ReadFile(geoip)
+		return string(b) == "mmdb 2"
+	})
 }
 
 func waitFor(t *testing.T, ok func() bool) {

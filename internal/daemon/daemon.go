@@ -97,15 +97,10 @@ func WithTransport(t http.RoundTripper) ConfigOpt {
 	return func(c *config) { set(&c.transport, t, t != nil) }
 }
 
-// WithRefreshCheck is how often the daemon looks for subscriptions due a
-// refresh and geodata due an update.
+// WithRefreshCheck sets the retry interval for failed restores and geodata
+// updates, and the polling interval when a custom clock is injected.
 func WithRefreshCheck(d time.Duration) ConfigOpt {
-	return func(c *config) {
-		if d > 0 {
-			c.refreshEvery = d
-			c.refreshPoll = true
-		}
-	}
+	return func(c *config) { set(&c.refreshEvery, d, d > 0) }
 }
 
 // WithDownloadLimit bounds the bytes one subscription downloads, its
@@ -180,8 +175,10 @@ type server struct {
 	exitStatus []protocol.ExitStatus
 	sessions   map[*session]struct{}
 	// restorePending is set while the proxy should be on, as it was before
-	// the daemon restarted, but has not come up yet.
+	// the daemon restarted, but has not come up yet. restoreRetryAt paces
+	// retry attempts across refresh wakeups.
 	restorePending bool
+	restoreRetryAt time.Time
 
 	// pubMu orders pushes, so a client never sees an older value of a state
 	// stream after a newer one.
@@ -397,6 +394,10 @@ func (d *server) wakeRefresh() {
 	default:
 	}
 }
+
+// now returns wall-clock time without a monotonic reading so deadlines
+// advance across system suspend.
+func (d *server) now() time.Time { return d.cfg.now().Round(0) }
 
 func (d *server) streamDemand() (needTick, needGroups bool) {
 	d.mu.Lock()

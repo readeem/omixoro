@@ -49,6 +49,18 @@ func serve(t *testing.T, ownerUID int, opts ...daemon.ConfigOpt) *harness {
 // serveCore is serve with a core of the caller's choosing.
 func serveCore(t *testing.T, ownerUID int, c core.Core, opts ...daemon.ConfigOpt) *harness {
 	t.Helper()
+	return serveWithClock(t, ownerUID, c, true, opts...)
+}
+
+// serveRealClock runs a daemon using the real wall clock and event-driven
+// refresh scheduling rather than a fake polling clock.
+func serveRealClock(t *testing.T, ownerUID int, c core.Core, opts ...daemon.ConfigOpt) *harness {
+	t.Helper()
+	return serveWithClock(t, ownerUID, c, false, opts...)
+}
+
+func serveWithClock(t *testing.T, ownerUID int, c core.Core, fakeClock bool, opts ...daemon.ConfigOpt) *harness {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "omixoro-test-") // short: socket paths are limited
 	if err != nil {
 		t.Fatal(err)
@@ -62,15 +74,18 @@ func serveCore(t *testing.T, ownerUID int, c core.Core, opts ...daemon.ConfigOpt
 	}
 	h := &harness{socket: filepath.Join(dir, "s"), stateDir: filepath.Join(dir, "state"), coreIf: c, clock: newClock()}
 	h.core, _ = c.(*fakecore.Core)
-	h.opts = append([]daemon.ConfigOpt{
+	base := []daemon.ConfigOpt{
 		daemon.WithOwnerFile(ownerFile),
 		daemon.WithStateDir(h.stateDir),
 		daemon.WithVersion("test"),
 		daemon.WithTick(10 * time.Millisecond),
 		daemon.WithTailscaleProbe(func() bool { return true }),
 		daemon.WithLogger(discardLogger()),
-		daemon.WithClock(h.clock.Now),
-	}, opts...)
+	}
+	if fakeClock {
+		base = append(base, daemon.WithClock(h.clock.Now))
+	}
+	h.opts = append(base, opts...)
 	h.start(t)
 	t.Cleanup(func() { h.shutdown(t) })
 	return h
@@ -1081,4 +1096,119 @@ func TestStreamTickersStartOnDemand(t *testing.T) {
 	if err := json.Unmarshal(next(t, c, protocol.StreamTraffic), &traffic); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type restoreCountingCore struct {
+	*fakecore.Core
+	attempts chan time.Time
+}
+
+func (c *restoreCountingCore) Apply(ctx context.Context, cfg core.Config) error {
+	select {
+	case c.attempts <- time.Now():
+	default:
+	}
+	return c.Core.Apply(ctx, cfg)
+}
+
+func TestRestoreRetryRespectsBackoffAcrossWakeups(t *testing.T) {
+	const retryDelay = 120 * time.Millisecond
+	engine := &restoreCountingCore{Core: fakecore.New(), attempts: make(chan time.Time, 16)}
+	h := serveRealClock(t, os.Getuid(), engine, daemon.WithRefreshCheck(retryDelay))
+	call[protocol.Status](t, h.dial(t), protocol.OpStart, nil)
+	<-engine.attempts
+
+	h.shutdown(t)
+	engine.FailApply(errors.New("unavailable"))
+	h.restart(t)
+
+	var first time.Time
+	select {
+	case first = <-engine.attempts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no initial restore attempt")
+	}
+
+	// OpApply acquires opMu (after retryRestore records its retry deadline)
+	// and sends an unrelated refresh wakeup during the backoff window.
+	c := h.dial(t)
+	call[protocol.Status](t, c, protocol.OpApply, owned(protocol.Settings{SubscriptionUpdates: false}))
+	engine.FailApply(nil)
+
+	var second time.Time
+	select {
+	case second = <-engine.attempts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restore was not retried after backoff")
+	}
+	if gap := second.Sub(first); gap < retryDelay/2 {
+		t.Fatalf("restore retried after %v, want at least %v", gap, retryDelay/2)
+	}
+	waitFor(t, func() bool {
+		return call[protocol.Status](t, c, protocol.OpStatus, nil).State == protocol.StateOn
+	})
+}
+
+type geodataRetryTransport struct {
+	attempts chan time.Time
+	calls    atomic.Int32
+}
+
+func (tr *geodataRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	select {
+	case tr.attempts <- time.Now():
+	default:
+	}
+	if tr.calls.Add(1) == 1 {
+		return nil, errors.New("offline")
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("fresh")),
+		Request:    req,
+	}, nil
+}
+
+func TestGeodataRetryRespectsDeadlineAcrossWakeups(t *testing.T) {
+	const retryDelay = 120 * time.Millisecond
+	file := filepath.Join(t.TempDir(), "GeoSite.dat")
+	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	engine := fakecore.New()
+	engine.SetGeodata(func(core.Profile) []core.GeodataFile {
+		return []core.GeodataFile{{Path: file, URL: "https://example.org/geosite.dat"}}
+	})
+	tr := &geodataRetryTransport{attempts: make(chan time.Time, 16)}
+	h := serveRealClock(t, os.Getuid(), engine, daemon.WithTransport(tr), daemon.WithRefreshCheck(retryDelay))
+
+	var first time.Time
+	select {
+	case first = <-tr.attempts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no initial geodata refresh attempt")
+	}
+
+	c := h.dial(t)
+	call[protocol.Status](t, c, protocol.OpStop, nil)
+	call[protocol.Status](t, c, protocol.OpApply, owned(protocol.Settings{SubscriptionUpdates: false}))
+
+	var second time.Time
+	select {
+	case second = <-tr.attempts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("geodata refresh was not retried after deadline")
+	}
+	if gap := second.Sub(first); gap < retryDelay/2 {
+		t.Fatalf("geodata retried after %v, want at least %v", gap, retryDelay/2)
+	}
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(file)
+		return err == nil && string(b) == "fresh"
+	})
 }
