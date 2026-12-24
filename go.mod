@@ -13,6 +13,7 @@ require (
 	github.com/readeem/mixray v1.0.2
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	go.yaml.in/yaml/v3 v3.0.6
+	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 )
