@@ -1959,3 +1959,40 @@ func TestBacktrackingOnlyRegexSyntaxIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestBootstrapResolverClearCacheDropsStaleProxyServerAddress(t *testing.T) {
+	firstDNS := testdns.Serve(t, "127.0.0.1:0", "203.0.113.10")
+	secondDNS := testdns.Serve(t, "127.0.0.1:0", "203.0.113.20")
+	var current atomic.Pointer[netip.AddrPort]
+	current.Store(&firstDNS)
+
+	previous := shared.uplink.Discover
+	shared.uplink.Discover = func(context.Context) ([]uplink.Link, error) {
+		return []uplink.Link{{
+			Name:      "lo",
+			Addresses: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")},
+			DNS:       []netip.AddrPort{*current.Load()},
+		}}, nil
+	}
+	t.Cleanup(func() { shared.uplink.Discover = previous })
+
+	cfg := testConfig()
+	cfg.DNSDestination = "Dead"
+	running(t, cfg)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ips, err := resolver.LookupIPv4WithResolver(ctx, "proxy.example", resolver.ProxyServerHostResolver)
+	if err != nil || !slices.Equal(ips, []netip.Addr{netip.MustParseAddr("203.0.113.10")}) {
+		t.Fatalf("initial bootstrap lookup = %v, %v", ips, err)
+	}
+
+	current.Store(&secondDNS)
+	resolver.ProxyServerHostResolver.ClearCache()
+	resolver.ProxyServerHostResolver.ResetConnection()
+
+	ips, err = resolver.LookupIPv4WithResolver(ctx, "proxy.example", resolver.ProxyServerHostResolver)
+	if err != nil || !slices.Equal(ips, []netip.Addr{netip.MustParseAddr("203.0.113.20")}) {
+		t.Fatalf("bootstrap lookup after ClearCache/ResetConnection = %v, %v", ips, err)
+	}
+}

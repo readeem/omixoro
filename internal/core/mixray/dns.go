@@ -56,6 +56,16 @@ func (d *bootstrapDNS) ExchangeContext(ctx context.Context, query *dns.Msg) (*dn
 	return d.provider.ExchangeContext(ctx, query)
 }
 
+func (d *bootstrapDNS) ClearCache() {
+	d.normal.ClearCache()
+	d.provider.ClearCache()
+}
+
+func (d *bootstrapDNS) ResetConnection() {
+	d.normal.ResetConnection()
+	d.provider.ResetConnection()
+}
+
 type questionClient interface {
 	ExchangeContext(context.Context, *dns.Msg) (*dns.Msg, error)
 }
@@ -109,15 +119,37 @@ func (r bootstrapResolver) ExchangeContext(ctx context.Context, query *dns.Msg) 
 	}
 	return r.client.ExchangeContext(ctx, query)
 }
-func (r bootstrapResolver) Invalid() bool    { return true }
-func (r bootstrapResolver) ClearCache()      {}
-func (r bootstrapResolver) ResetConnection() {}
+func (r bootstrapResolver) Invalid() bool { return true }
+
+func (r bootstrapResolver) ClearCache() {
+	if c, ok := r.client.(interface{ ClearCache() }); ok {
+		c.ClearCache()
+	}
+}
+
+func (r bootstrapResolver) ResetConnection() {
+	if c, ok := r.client.(interface{ ResetConnection() }); ok {
+		c.ResetConnection()
+	}
+}
 
 // The engine's batch resolver discards all but its first endpoint error and
 // resets contexts. Recovery needs every failure and the recursive dial context.
 type downloadDNS struct {
 	proxy constant.ProxyAdapter
 	magic resolver.Resolver
+}
+
+func (d downloadDNS) ClearCache() {
+	if d.magic != nil {
+		d.magic.ClearCache()
+	}
+}
+
+func (d downloadDNS) ResetConnection() {
+	if d.magic != nil {
+		d.magic.ResetConnection()
+	}
 }
 
 func (d downloadDNS) ExchangeContext(ctx context.Context, query *dns.Msg) (*dns.Msg, error) {
