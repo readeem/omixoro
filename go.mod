@@ -10,7 +10,7 @@ require (
 	github.com/metacubex/tls v0.1.9
 	github.com/miekg/dns v1.1.74
 	github.com/peterbourgon/ff/v3 v3.4.0
-	github.com/readeem/mixray v1.0.3-0.20261225023049-61c5f71f24f6
+	github.com/readeem/mixray v1.0.3
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.51.0
@@ -28,15 +28,15 @@ require (
 	github.com/bodgit/windows v1.0.1 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/coreos/go-iptables v0.8.0 // indirect
-	github.com/dunglas/httpsfv v1.0.2 // indirect
+	github.com/dunglas/httpsfv v1.1.2 // indirect
 	github.com/easytier/easytier/easytier-go v0.0.0-20261224165631-08f0c3f81a31 // indirect
 	github.com/enfein/mieru/v3 v3.40.0 // indirect
 	github.com/ericlagergren/aegis v0.0.0-20250325060835-cd0defd64358 // indirect
 	github.com/ericlagergren/polyval v0.0.0-20230805202542-18692a1b76f9 // indirect
 	github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1 // indirect
 	github.com/ericlagergren/subtle v0.0.0-20220507045147-890d697da010 // indirect
-	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
+	github.com/fsnotify/fsnotify v1.10.1 // indirect
+	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/gaukas/godicttls v0.0.4 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/gobwas/httphead v0.1.0 // indirect
@@ -51,16 +51,16 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
-	github.com/huin/goupnp v1.2.0 // indirect
+	github.com/huin/goupnp v1.3.1 // indirect
 	github.com/insomniacslk/dhcp v0.0.0-20261014062924-c6bb46ad3f3a // indirect
-	github.com/jackpal/go-nat-pmp v1.0.2 // indirect
-	github.com/josharian/native v1.1.0 // indirect
+	github.com/jackpal/go-nat-pmp v1.1.1 // indirect
+	github.com/josharian/native v1.2.0 // indirect
 	github.com/jsimonetti/rtnetlink v1.4.2 // indirect
 	github.com/juju/ratelimit v1.0.2 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
-	github.com/klauspost/reedsolomon v1.12.3 // indirect
-	github.com/koron/go-ssdp v0.0.4 // indirect
+	github.com/klauspost/reedsolomon v1.15.0 // indirect
+	github.com/koron/go-ssdp v0.9.2 // indirect
 	github.com/libp2p/go-nat v1.0.1-0.20250821073202-01afc089f138 // indirect
 	github.com/libp2p/go-netroute v0.2.1 // indirect
 	github.com/mdlayher/netlink v1.7.2 // indirect
@@ -93,14 +93,14 @@ require (
 	github.com/metacubex/restls-client-go v0.1.9 // indirect
 	github.com/metacubex/sevenzip v1.6.4 // indirect
 	github.com/metacubex/sing v0.5.11 // indirect
-	github.com/metacubex/sing-mux v0.3.12 // indirect
+	github.com/metacubex/sing-mux v0.3.14 // indirect
 	github.com/metacubex/sing-shadowsocks v0.2.14 // indirect
 	github.com/metacubex/sing-shadowsocks2 v0.2.8 // indirect
 	github.com/metacubex/sing-tun v0.4.30 // indirect
 	github.com/metacubex/sing-vmess v0.2.5 // indirect
 	github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406 // indirect
 	github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141 // indirect
-	github.com/metacubex/ssh v0.1.0 // indirect
+	github.com/metacubex/ssh v0.1.1 // indirect
 	github.com/metacubex/tailscale v0.0.0-20260821153257-ff0ecd818181 // indirect
 	github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2 // indirect
 	github.com/metacubex/tfo-go v0.0.0-20261223020103-e3b22b78be54 // indirect
