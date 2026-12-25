@@ -9,5 +9,30 @@
   "baseBranchPatterns": ["next"],
   "useBaseBranchConfig": "merge",
   "osvVulnerabilityAlerts": true,
-  "postUpdateOptions": ["gomodTidy"]
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "MetaCubeX forks follow mixray and use non-default release branches",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/metacubex/**"],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "pinDigest",
+        "lockFileMaintenance",
+        "rollback",
+        "replacement"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Go major updates change import paths and require manual migration",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }
