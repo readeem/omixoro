@@ -37,12 +37,11 @@ func TestTUNShape(t *testing.T) {
 	bypass := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	for _, tc := range []struct {
 		redirect, tailnet bool
-		stack             constant.TUNStack
 		ruleIndex         int
 	}{
-		{false, false, constant.TunGvisor, 0},
-		{true, false, constant.TunMixed, 0},
-		{false, true, constant.TunGvisor, tailnetTUNRuleIndex},
+		{false, false, 0},
+		{true, false, 0},
+		{false, true, tailnetTUNRuleIndex},
 	} {
 		cfg := testConfig()
 		cfg.TUN, cfg.TUNRedirect, cfg.TailnetProxy, cfg.TUNBypass = true, tc.redirect, tc.tailnet, bypass
@@ -51,9 +50,10 @@ func TestTUNShape(t *testing.T) {
 			t.Fatal(err)
 		}
 		tun := raw.Tun
-		if !tun.Enable || tun.Device != tunDevice || !tun.AutoRoute || tun.AutoRedirect != tc.redirect ||
+		if !tun.Enable || tun.Device != tunDevice || !tun.AutoRoute ||
+			tun.AutoRedirect != tc.redirect || tun.AutoRedirectOutputOnly != tc.redirect ||
 			!tun.GSO || tun.GSOMaxSize != tunGSOMaxSize ||
-			tun.Stack != tc.stack || tun.IPRoute2RuleIndex != tc.ruleIndex ||
+			tun.Stack != constant.TunGvisor || tun.IPRoute2RuleIndex != tc.ruleIndex ||
 			!slices.Equal(tun.RouteExcludeAddress, bypass) || !slices.Equal(tun.ExcludeInterface, []string{tailscaleInterface}) {
 			t.Errorf("redirect=%v tailnet=%v: tun = %+v", tc.redirect, tc.tailnet, tun)
 		}
