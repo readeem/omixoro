@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dlclark/regexp2 v1.12.0
+	github.com/dlclark/regexp2/v2 v2.16.2
 	github.com/metacubex/bbolt v0.0.0-20260706163408-d4ec34ad7c48
 	github.com/metacubex/http v0.1.8
 	github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4
