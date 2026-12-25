@@ -3,7 +3,8 @@
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests",
-    "security:gomodIndirectSecurityUpdates"
+    "security:gomodIndirectSecurityUpdates",
+    ":disableDependencyDashboard"
   ],
   "baseBranchPatterns": ["next"],
   "useBaseBranchConfig": "merge",
