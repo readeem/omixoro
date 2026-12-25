@@ -9,7 +9,7 @@ go = "1.27.5"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 [env]
-# The release build: gVisor for TUN without redirect, and no EasyTier, which JITs.
+# The release build: gVisor for TUN, and no EasyTier, which JITs.
 GOFLAGS = "-tags=with_gvisor,no_easytier"
 
 [tasks.check]

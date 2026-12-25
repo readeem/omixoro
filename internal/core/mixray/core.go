@@ -133,8 +133,8 @@ func privateDir(dir string) error {
 func (c *Core) Apply(ctx context.Context, cfg core.Config) error {
 	c.applyMu.Lock()
 	defer c.applyMu.Unlock()
-	if cfg.TUN && !cfg.TUNRedirect && !features.WithGVisor {
-		return errors.New("TUN without redirect needs the gVisor stack, which this build lacks")
+	if cfg.TUN && !features.WithGVisor {
+		return errors.New("TUN needs the gVisor stack, which this build lacks")
 	}
 	next, err := prepare(cfg)
 	if err != nil {
@@ -167,8 +167,8 @@ func (c *Core) Apply(ctx context.Context, cfg core.Config) error {
 func (c *Core) Check(ctx context.Context, cfg core.Config) error {
 	c.applyMu.Lock()
 	defer c.applyMu.Unlock()
-	if cfg.TUN && !cfg.TUNRedirect && !features.WithGVisor {
-		return errors.New("TUN without redirect needs the gVisor stack, which this build lacks")
+	if cfg.TUN && !features.WithGVisor {
+		return errors.New("TUN needs the gVisor stack, which this build lacks")
 	}
 	_, err := prepare(cfg)
 	return err

@@ -33,11 +33,11 @@ const (
 	tailnetTUNRuleIndex = 5260
 	// mihomo names its adapter Meta, as every other mihomo-based client does.
 	tunDevice = "omixoro"
-	// auto-redirect hands TCP to the kernel through nftables, and only then
-	// may the stack be mixed: mixed without the redirect carries no TCP at
-	// all. Without it, gVisor tunnels everything in userspace.
-	tunRedirectStack   = constant.TunMixed
-	tunCompatibleStack = constant.TunGvisor
+	// gVisor handles UDP and any TCP that enters TUN (such as forwarded Docker
+	// bridge traffic) in userspace without re-entering the host INPUT chain.
+	// With auto-redirect-output-only enabled, host TCP still takes the kernel
+	// redirect path over loopback.
+	tunStack = constant.TunGvisor
 	// Coalesce TUN packets in kernel space and relax TCP keepalives from Go's
 	// 15s default so idle connections do not wake Wi-Fi and CPU continuously.
 	tunGSOMaxSize     = 65536
@@ -119,12 +119,10 @@ func rawConfig(cfg core.Config) (*config.RawConfig, []protocol.Rule, error) {
 	raw.Tun.AutoRoute = true
 	raw.Tun.AutoDetectInterface = true
 	raw.Tun.AutoRedirect = cfg.TUNRedirect
+	raw.Tun.AutoRedirectOutputOnly = cfg.TUNRedirect
 	raw.Tun.GSO = true
 	raw.Tun.GSOMaxSize = tunGSOMaxSize
-	raw.Tun.Stack = tunCompatibleStack
-	if cfg.TUNRedirect {
-		raw.Tun.Stack = tunRedirectStack
-	}
+	raw.Tun.Stack = tunStack
 	raw.Tun.DNSHijack = []string{"any:53"}
 	raw.Tun.RouteExcludeAddress = slices.Clone(cfg.TUNBypass)
 	raw.Tun.ExcludeInterface = []string{tailscaleInterface}
