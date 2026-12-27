@@ -237,7 +237,7 @@ func New(c core.Core, opts ...ConfigOpt) (Daemon, error) {
 		network := uplink.Network{}
 		cfg.transport = fetch.RoutedTransport(func(ctx context.Context, network, address string) (net.Conn, error) {
 			return d.core.DialDownload(ctx, network, address)
-		}, network.DialContext)
+		}, network.DialContext, network.Available)
 	}
 	d.fetcher = fetch.New(cfg.transport)
 	if d.settings, err = store.Settings(); err != nil {

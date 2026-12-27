@@ -17,7 +17,7 @@ import (
 
 const Timeout = 5 * time.Second
 
-var ErrUnavailable = errors.New("uplink DNS is unavailable")
+var ErrUnavailable = errors.New("uplink is unavailable")
 
 // Link is a current default uplink, never persisted or supplied by a client.
 type Link struct {
@@ -42,7 +42,7 @@ func (n Network) links(ctx context.Context) ([]Link, error) {
 // Recoverable only admits connectivity failures. In particular, a certificate,
 // TLS protocol, proxy authentication or HTTP error is never recovery permission.
 func Recoverable(err error) bool {
-	if errors.Is(err, ErrDownloadAddress) || errors.Is(err, ErrDownloadRoute) {
+	if errors.Is(err, ErrDownloadAddress) || errors.Is(err, ErrDownloadRoute) || errors.Is(err, ErrUnavailable) {
 		return false
 	}
 	for nested := err; nested != nil; nested = errors.Unwrap(nested) {
@@ -140,6 +140,14 @@ func exchange(ctx context.Context, link Link, server netip.AddrPort, query *dns.
 		}
 	}
 	return nil, errors.New("truncated uplink DNS response")
+}
+
+// Available reports whether a default uplink with usable DNS is currently up.
+func (n Network) Available(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	_, err := n.links(ctx)
+	return err
 }
 
 func (n Network) ExchangeContext(ctx context.Context, query *dns.Msg) (*dns.Msg, error) {

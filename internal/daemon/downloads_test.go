@@ -48,7 +48,7 @@ func TestDirectApprovalIsConsumedByOneDownload(t *testing.T) {
 	}, func(ctx context.Context, network, address string) (net.Conn, error) {
 		directCalls.Add(1)
 		return (&net.Dialer{}).DialContext(ctx, network, address)
-	})
+	}, nil)
 	transport.TLSClientConfig.RootCAs = origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	h := serve(t, os.Getuid(), daemon.WithTransport(transport))
 	c, watcher := h.dial(t), h.dial(t)
@@ -134,7 +134,7 @@ func TestManualRefreshCanRetryAfterDecliningScheduledDownload(t *testing.T) {
 			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 		}
 		return dial(ctx, network, address)
-	}, dial)
+	}, dial, nil)
 	transport.TLSClientConfig.RootCAs = origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	h := serve(t, os.Getuid(), daemon.WithTransport(transport), daemon.WithRefreshCheck(10*time.Millisecond))
 	c := h.dial(t)
@@ -178,7 +178,7 @@ func TestPausingScheduledRefreshCancelsItsApproval(t *testing.T) {
 			o.set("/work", page{body: workYAML, header: titled("Work")})
 			transport := fetch.RoutedTransport(func(context.Context, string, string) (net.Conn, error) {
 				return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
-			}, (&net.Dialer{}).DialContext)
+			}, (&net.Dialer{}).DialContext, nil)
 			transport.TLSClientConfig.RootCAs = o.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 			geoip := filepath.Join(t.TempDir(), "geoip.metadb")
 			c0 := fakecore.New()
@@ -293,11 +293,86 @@ func TestPolicyRefusalNeverRequestsDirectApproval(t *testing.T) {
 	}, func(context.Context, string, string) (net.Conn, error) {
 		t.Error("policy refusal triggered direct dial")
 		return nil, errors.New("unexpected")
-	})
+	}, nil)
 	h := serve(t, os.Getuid(), daemon.WithTransport(transport))
 	c := h.dial(t)
 	err := callErr(t, c, protocol.OpSubscriptionAdd, protocol.SubscriptionURLArgs{URL: "https://example.com/sub"})
 	if !strings.Contains(err.Message, "public address") || len(call[protocol.DownloadList](t, c, protocol.OpDownloads, nil).Downloads) > 0 {
 		t.Fatalf("policy refusal became approval: %v", err)
+	}
+}
+
+func TestOfflineBootRefreshDoesNotRequestDirectApproval(t *testing.T) {
+	origin := newOrigin(t)
+	origin.set("/work", page{body: workYAML, header: titled("Work")})
+	var (
+		offline     atomic.Bool
+		directCalls atomic.Int32
+	)
+	dial := (&net.Dialer{}).DialContext
+	network := uplink.Network{Discover: func(context.Context) ([]uplink.Link, error) {
+		if offline.Load() {
+			return nil, uplink.ErrUnavailable
+		}
+		return []uplink.Link{{Name: "eth0"}}, nil
+	}}
+	transport := fetch.RoutedTransport(func(ctx context.Context, netw, address string) (net.Conn, error) {
+		if offline.Load() {
+			return nil, &net.OpError{Op: "dial", Net: netw, Err: errors.New("could not connect through the Xray outbound")}
+		}
+		return dial(ctx, netw, address)
+	}, func(ctx context.Context, netw, address string) (net.Conn, error) {
+		directCalls.Add(1)
+		return network.DialContext(ctx, netw, address)
+	}, network.Available)
+	transport.TLSClientConfig.RootCAs = origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	h := serve(t, os.Getuid(), daemon.WithTransport(transport), daemon.WithRefreshCheck(10*time.Millisecond))
+	c := h.dial(t)
+	sub := call[protocol.Subscription](t, c, protocol.OpSubscriptionAdd, protocol.SubscriptionURLArgs{URL: origin.url("/work")})
+	call[protocol.Status](t, c, protocol.OpStart, nil)
+
+	// Reboot after the update interval while no default uplink is up yet.
+	offline.Store(true)
+	h.clock.advance(time.Duration(sub.Interval) * time.Second)
+	h.restart(t)
+	c = h.dial(t)
+	call[protocol.Empty](t, c, protocol.OpSubscribe, protocol.StreamsArgs{
+		Streams: []string{protocol.StreamDownloads, protocol.StreamSubscriptions},
+	})
+
+	deadline := time.After(5 * time.Second)
+	var result protocol.Subscription
+	for result.Error == "" {
+		select {
+		case ev, ok := <-c.Events():
+			if !ok {
+				t.Fatal("connection closed while waiting for offline boot refresh")
+			}
+			switch ev.Stream {
+			case protocol.StreamDownloads:
+				var list protocol.DownloadList
+				if json.Unmarshal(ev.Data, &list) == nil && len(list.Downloads) > 0 {
+					t.Fatalf("offline boot refresh requested direct download approval: %+v", list.Downloads[0])
+				}
+			case protocol.StreamSubscriptions:
+				var list protocol.SubscriptionList
+				if json.Unmarshal(ev.Data, &list) == nil && len(list.Subscriptions) == 1 && list.Subscriptions[0].Error != "" {
+					result = list.Subscriptions[0]
+				}
+			}
+		case <-deadline:
+			t.Fatal("offline boot refresh neither failed nor settled")
+		}
+	}
+	if result.NextUpdate <= h.clock.Now().UnixMilli() {
+		t.Fatalf("failed offline refresh did not schedule retry: %+v", result)
+	}
+
+	// Once the network comes up, the retry refreshes through the proxy.
+	offline.Store(false)
+	h.clock.advance(time.Minute)
+	waitFor(t, func() bool { return origin.count("/work") == 2 })
+	if directCalls.Load() != 0 {
+		t.Fatalf("direct dials = %d, want 0", directCalls.Load())
 	}
 }
