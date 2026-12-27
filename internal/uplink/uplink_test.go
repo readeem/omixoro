@@ -42,7 +42,7 @@ func TestPrivateDownloadBlockedWhileProviderDNSStaysReachable(t *testing.T) {
 	unavailable := func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.DNSError{Err: "proxy unavailable"}
 	}
-	transport := fetch.RoutedTransport(unavailable, network.DialContext)
+	transport := fetch.RoutedTransport(unavailable, network.DialContext, network.Available)
 	transport.TLSClientConfig.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	downloader := fetch.New(transport)
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())

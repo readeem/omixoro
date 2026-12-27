@@ -16,6 +16,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/readeem/mixray/adapter/outbound"
 	"github.com/readeem/mixray/adapter/xray"
+	"github.com/readeem/mixray/component/dialer"
 	"github.com/readeem/mixray/component/resolver"
 	"github.com/readeem/mixray/constant"
 	"github.com/readeem/mixray/tunnel"
@@ -247,8 +248,24 @@ func (d downloadDNS) ExchangeContext(ctx context.Context, query *dns.Msg) (*dns.
 	return nil, errors.Join(failures...)
 }
 
+type defaultInterfaceNamer interface {
+	DefaultInterfaceName(netip.Addr) string
+}
+
+func hasTUNInterface() bool {
+	finder := dialer.DefaultInterfaceFinder.Load()
+	if finder == nil {
+		return true
+	}
+	if namer, ok := finder.(defaultInterfaceNamer); ok {
+		name := namer.DefaultInterfaceName(netip.IPv4Unspecified())
+		return name != "" && name != "<nil>" && name != tunDevice
+	}
+	return true
+}
+
 // DialDownload reports connectivity failures before HTTPS begins.
-func (c *Core) DialDownload(ctx context.Context, network, address string) (net.Conn, error) {
+func (c *Core) DialDownload(ctx context.Context, network, address string) (_ net.Conn, err error) {
 	c.mu.Lock()
 	running, rt, dnsResolver := c.running, c.current, c.downloadDNS
 	c.mu.Unlock()
@@ -258,6 +275,12 @@ func (c *Core) DialDownload(ctx context.Context, network, address string) (net.C
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("downloads require TCP")
 	}
+	hadInterface := hasTUNInterface()
+	defer func() {
+		if err != nil && uplink.Recoverable(err) && (!hadInterface || !hasTUNInterface()) {
+			err = fmt.Errorf("%w: no default network interface is available", uplink.ErrUnavailable)
+		}
+	}()
 	ctx, cancel := withRuntimeLifetime(ctx, rt.probeContext)
 	defer cancel()
 	metadata := &constant.Metadata{NetWork: constant.TCP, Type: constant.INNER, Process: constant.MihomoName}

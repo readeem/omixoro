@@ -519,7 +519,7 @@ func TestDownloadConnectivityRecovery(t *testing.T) {
 		directCalls++
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	transport := RoutedTransport(proxy, direct)
+	transport := RoutedTransport(proxy, direct, nil)
 	transport.TLSClientConfig.RootCAs = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	f := New(transport)
 	for _, up := range []bool{false, true, false, true} {
@@ -561,7 +561,7 @@ func TestCancellingDownloadCancelsItsDial(t *testing.T) {
 				}
 				directCalls.Add(1)
 				return nil, context.Canceled
-			})
+			}, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
@@ -605,7 +605,7 @@ func TestRecoveryDoesNotRetryTLSAuthenticationOrHTTPFailures(t *testing.T) {
 				func(context.Context, string, string) (net.Conn, error) {
 					directCalls++
 					return nil, errors.New("unexpected recovery")
-				})
+				}, nil)
 			_, err := get(New(transport), "https://example.com/sub?token="+token)
 			if err == nil || directCalls != 0 {
 				t.Fatalf("non-connectivity error allowed recovery: %v, %d", err, directCalls)
@@ -620,7 +620,7 @@ func TestRecoveryDoesNotRetryTLSAuthenticationOrHTTPFailures(t *testing.T) {
 		}, func(context.Context, string, string) (net.Conn, error) {
 			directCalls++
 			return nil, errors.New("unexpected recovery")
-		})
+		}, nil)
 		transport.TLSClientConfig.RootCAs = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 		_, err := get(New(transport), srv.URL)
 		srv.Close()
@@ -637,7 +637,7 @@ func TestRecoveryDoesNotRetryTLSAuthenticationOrHTTPFailures(t *testing.T) {
 	}, func(context.Context, string, string) (net.Conn, error) {
 		directCalls++
 		return nil, errors.New("unexpected recovery")
-	})
+	}, nil)
 	_, err := get(New(transport), srv.URL)
 	if err == nil || directCalls != 0 {
 		t.Fatalf("TLS failure retried: %v, %d", err, directCalls)
@@ -697,7 +697,7 @@ func TestDirectDownloadNeedsPermissionForEachRequest(t *testing.T) {
 	}, func(context.Context, string, string) (net.Conn, error) {
 		directCalls.Add(1)
 		return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
-	})
+	}, nil)
 	downloader := New(transport)
 	for _, allow := range []bool{false, true, false} {
 		_, err := downloader.Get(t.Context(), Request{URL: "https://example.com/sub?token=" + token, AllowDirect: allow})
@@ -707,5 +707,30 @@ func TestDirectDownloadNeedsPermissionForEachRequest(t *testing.T) {
 	}
 	if directCalls.Load() != 1 {
 		t.Fatalf("permission escaped its request: %d direct dials", directCalls.Load())
+	}
+}
+
+func TestDirectDownloadSkippedWhenUplinkUnavailable(t *testing.T) {
+	var uplinkErr atomic.Pointer[error]
+	unavail := uplink.ErrUnavailable
+	uplinkErr.Store(&unavail)
+	transport := RoutedTransport(func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	}, func(context.Context, string, string) (net.Conn, error) {
+		t.Error("direct dial attempted without approval")
+		return nil, errors.New("unexpected")
+	}, func(context.Context) error {
+		if p := uplinkErr.Load(); p != nil {
+			return *p
+		}
+		return nil
+	})
+	downloader := New(transport)
+	if _, err := downloader.Get(t.Context(), Request{URL: "https://example.com/sub?token=" + token}); !errors.Is(err, uplink.ErrUnavailable) || errors.Is(err, ErrDirectRequired) {
+		t.Fatalf("without uplink: got %v, want ErrUnavailable without ErrDirectRequired", err)
+	}
+	uplinkErr.Store(nil)
+	if _, err := downloader.Get(t.Context(), Request{URL: "https://example.com/sub?token=" + token}); !errors.Is(err, ErrDirectRequired) {
+		t.Fatalf("with uplink: got %v, want ErrDirectRequired", err)
 	}
 }

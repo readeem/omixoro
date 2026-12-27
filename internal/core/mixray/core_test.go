@@ -1405,7 +1405,7 @@ func TestDNSDestination(t *testing.T) {
 		fallbackCalls.Add(1)
 		return shared.uplink.Discover(ctx)
 	}}
-	transport := fetch.RoutedTransport(c.DialDownload, fallback.DialContext)
+	transport := fetch.RoutedTransport(c.DialDownload, fallback.DialContext, nil)
 	t.Cleanup(transport.CloseIdleConnections)
 	downloader := fetch.New(transport)
 	for _, route := range []struct{ activeExit, dnsDestination string }{{"", "Dead"}, {"", "REJECT"}, {"REJECT", ""}} {
@@ -1594,7 +1594,7 @@ func TestDownloadsBootstrapAHostnameProxyWithoutResolverRecursion(t *testing.T) 
 			return nil, fmt.Errorf("fallback destination was %s, want %s", address, want)
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, origin.Listener.Addr().String())
-	})
+	}, nil)
 	transport.TLSClientConfig.RootCAs = origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	downloader := fetch.New(transport)
 	download := func() {
@@ -1686,7 +1686,7 @@ func TestDownloadDirectRuleDialsTheResolvedDestination(t *testing.T) {
 	fallback := errors.New("unexpected direct fallback")
 	transport := fetch.RoutedTransport(c.DialDownload, func(context.Context, string, string) (net.Conn, error) {
 		return nil, fallback
-	})
+	}, nil)
 	for _, allow := range []bool{false, true} {
 		_, err := fetch.New(transport).Get(t.Context(), fetch.Request{URL: "https://example.com/sub", AllowDirect: allow})
 		if !errors.Is(err, directDial) {
@@ -1813,7 +1813,7 @@ func TestDNSAuthenticationAndHTTPFailuresDoNotEnableProviderRecovery(t *testing.
 			transport := fetch.RoutedTransport(c.DialDownload, func(context.Context, string, string) (net.Conn, error) {
 				directCalls.Add(1)
 				return nil, errors.New("direct must not be used")
-			})
+			}, nil)
 			_, err := fetch.New(transport).Get(ctx, fetch.Request{URL: "https://example.com/sub?token=private"})
 			if err == nil || providerCalls.Load() != 0 || directCalls.Load() != 0 {
 				t.Fatalf("DNS auth/HTTP failure enabled recovery: %v %d/%d", err, providerCalls.Load(), directCalls.Load())
@@ -1891,7 +1891,7 @@ func TestDNSDeadlinePreservesEarlierAuthenticationFailure(t *testing.T) {
 	transport := fetch.RoutedTransport(c.DialDownload, func(context.Context, string, string) (net.Conn, error) {
 		direct.Add(1)
 		return nil, errors.New("unexpected recovery")
-	})
+	}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	_, err := fetch.New(transport).Get(ctx, fetch.Request{URL: "https://example.com/sub"})
@@ -1994,5 +1994,53 @@ func TestBootstrapResolverClearCacheDropsStaleProxyServerAddress(t *testing.T) {
 	ips, err = resolver.LookupIPv4WithResolver(ctx, "proxy.example", resolver.ProxyServerHostResolver)
 	if err != nil || !slices.Equal(ips, []netip.Addr{netip.MustParseAddr("203.0.113.20")}) {
 		t.Fatalf("bootstrap lookup after ClearCache/ResetConnection = %v, %v", ips, err)
+	}
+}
+
+type fakeInterfaceFinder struct {
+	name atomic.Value
+}
+
+func (f *fakeInterfaceFinder) DefaultInterfaceName(netip.Addr) string {
+	v, _ := f.name.Load().(string)
+	return v
+}
+
+func (f *fakeInterfaceFinder) FindInterfaceName(destination netip.Addr) string {
+	if name := f.DefaultInterfaceName(destination); name != "" && name != tunDevice {
+		return name
+	}
+	return "<invalid>"
+}
+
+func TestDialDownloadWithoutTUNDefaultInterfaceDoesNotTriggerDirectFallback(t *testing.T) {
+	finder := &fakeInterfaceFinder{}
+	finder.name.Store("")
+	previousFinder := dialer.DefaultInterfaceFinder.Swap(finder)
+	t.Cleanup(func() { dialer.DefaultInterfaceFinder.Store(previousFinder) })
+
+	cfg := testConfig()
+	cfg.DNSDestination = "Dead"
+	running(t, cfg)
+
+	transport := fetch.RoutedTransport(shared.DialDownload, func(context.Context, string, string) (net.Conn, error) {
+		t.Error("direct dial attempted")
+		return nil, errors.New("unexpected")
+	}, nil)
+	t.Cleanup(transport.CloseIdleConnections)
+	downloader := fetch.New(transport)
+
+	for _, missing := range []string{"", tunDevice} {
+		finder.name.Store(missing)
+		_, err := downloader.Get(t.Context(), fetch.Request{URL: "https://example.com/sub"})
+		if !errors.Is(err, uplink.ErrUnavailable) || errors.Is(err, fetch.ErrDirectRequired) {
+			t.Fatalf("missing TUN interface %q: got %v, want uplink.ErrUnavailable without ErrDirectRequired", missing, err)
+		}
+	}
+
+	finder.name.Store("eth0")
+	_, err := downloader.Get(t.Context(), fetch.Request{URL: "https://example.com/sub"})
+	if !errors.Is(err, fetch.ErrDirectRequired) {
+		t.Fatalf("with TUN default interface present: got %v, want fetch.ErrDirectRequired", err)
 	}
 }
