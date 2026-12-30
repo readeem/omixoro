@@ -8,7 +8,7 @@ require (
 	github.com/metacubex/http v0.1.8
 	github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4
 	github.com/metacubex/tls v0.1.9
-	github.com/miekg/dns v1.1.74
+	github.com/miekg/dns v1.1.75
 	github.com/peterbourgon/ff/v3 v3.4.0
 	github.com/readeem/mixray v1.0.3
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
