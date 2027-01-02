@@ -19,7 +19,7 @@ NavRow {
   implicitWidth: chipRow.implicitWidth + Style.space(20)
   implicitHeight: chipRow.implicitHeight + Style.space(8)
   radius: Style.cornerRadius > 0 ? height / 2 : 0
-  gradient: null
+  fadeBackground: false
   color: current ? Util.alpha(available ? theme.accent : theme.urgent, hasCursor ? 0.24 : 0.16)
     : (hasCursor ? Util.alpha(theme.foreground, 0.09) : "transparent")
   borderSpec: Border.flat(current ? Util.alpha(available ? theme.accent : theme.urgent, 0.5)
