@@ -446,10 +446,13 @@ func (d *server) startLocked(ctx context.Context) *protocol.Error {
 	}
 	if err != nil {
 		d.log.Error("start the proxy", "err", err)
+		d.applied = nil
 		d.setState(protocol.StateStopped, err.Error())
 		d.publish(ctx)
 		return coreError(err)
 	}
+	applied := cfg.Clone()
+	d.applied = &applied
 	d.log.Info("proxy started")
 	d.setState(protocol.StateOn, "")
 	d.publish(ctx)
@@ -469,6 +472,7 @@ func (d *server) stop(ctx context.Context) (any, *protocol.Error) {
 		d.log.Error("stop the proxy", "err", err)
 		return nil, coreError(err)
 	}
+	d.applied = nil
 	d.log.Info("proxy stopped")
 	d.setState(protocol.StateStopped, "")
 	d.publish(ctx)
@@ -591,6 +595,9 @@ func (d *server) reapply(ctx context.Context, cfg core.Config) *protocol.Error {
 		}
 		return nil
 	}
+	if d.applied != nil && d.applied.Equal(cfg) {
+		return nil
+	}
 	err := d.ensureGeodata(ctx, d.core, cfg.Profile)
 	if err == nil {
 		err = ctx.Err()
@@ -601,11 +608,14 @@ func (d *server) reapply(ctx context.Context, cfg core.Config) *protocol.Error {
 	if err != nil {
 		d.log.Error("apply a change", "err", err)
 		if errors.Is(err, core.ErrStopped) {
+			d.applied = nil
 			d.setState(protocol.StateStopped, err.Error())
 			d.publish(ctx)
 		}
 		return coreError(err)
 	}
+	applied := cfg.Clone()
+	d.applied = &applied
 	return nil
 }
 

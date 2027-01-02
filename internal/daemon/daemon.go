@@ -152,7 +152,8 @@ type server struct {
 	clients sync.WaitGroup
 
 	// opMu serializes the calls that change what the core runs.
-	opMu sync.Mutex
+	opMu    sync.Mutex
+	applied *core.Config // guarded by opMu; nil while stopped
 
 	// refreshMu serializes downloads, so one subscription is never fetched
 	// twice at once. It is taken before opMu.

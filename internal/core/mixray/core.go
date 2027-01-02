@@ -73,9 +73,10 @@ type Core struct {
 
 	// applyMu serializes everything that parses or applies a config:
 	// parsing mutates mihomo's globals while it runs.
-	applyMu   sync.Mutex
-	reloadIP  bool
-	reloadASN bool
+	applyMu    sync.Mutex
+	reloadIP   bool
+	reloadASN  bool
+	reloadSite bool
 
 	mu      sync.Mutex
 	running bool
@@ -136,13 +137,19 @@ func (c *Core) Apply(ctx context.Context, cfg core.Config) error {
 	if cfg.TUN && !features.WithGVisor {
 		return errors.New("TUN needs the gVisor stack, which this build lacks")
 	}
+	c.mu.Lock()
+	wasRunning, previous := c.running, c.current.cfg
+	c.mu.Unlock()
+	if wasRunning && !c.reloadSite && previous.Equal(cfg) {
+		return nil
+	}
 	next, err := prepare(cfg)
 	if err != nil {
 		return fmt.Errorf("%w: %w", core.ErrInvalid, err)
 	}
-	c.mu.Lock()
-	wasRunning, previous := c.running, c.current.cfg
-	c.mu.Unlock()
+	if wasRunning && cfg.TUN && sameTUNConfig(previous, cfg) {
+		next.parsed.General.Tun.Inet6Address = slices.Clone(listener.GetTunConf().Inet6Address)
+	}
 	if !wasRunning {
 		c.reloadDatabases()
 		c.nextSession++
@@ -161,6 +168,7 @@ func (c *Core) Apply(ctx context.Context, cfg core.Config) error {
 		}
 		return err
 	}
+	c.reloadSite = false
 	return nil
 }
 
@@ -172,6 +180,13 @@ func (c *Core) Check(ctx context.Context, cfg core.Config) error {
 	}
 	_, err := prepare(cfg)
 	return err
+}
+
+func sameTUNConfig(a, b core.Config) bool {
+	return a.TUN == b.TUN &&
+		a.TUNRedirect == b.TUNRedirect &&
+		a.TailnetProxy == b.TailnetProxy &&
+		slices.Equal(a.TUNBypass, b.TUNBypass)
 }
 
 // afterRestoreStop lets a test act between a restore's stop and its apply.
@@ -307,7 +322,7 @@ func prepare(cfg core.Config) (*runtime, error) {
 			return nil, fmt.Errorf("rule set %q: %d of its %d lines do not parse", rs.Name, want-got, want)
 		}
 	}
-	rt := &runtime{cfg: cfg, parsed: parsed, rules: rules, hops: hops, members: map[string]protocol.Proxy{
+	rt := &runtime{cfg: cfg.Clone(), parsed: parsed, rules: rules, hops: hops, members: map[string]protocol.Proxy{
 		"DIRECT": {Type: "direct"}, "REJECT": {Type: "reject"}, "REJECT-DROP": {Type: "reject-drop"},
 		"PASS": {Type: "pass"}, "COMPATIBLE": {Type: "compatible"},
 	}}
