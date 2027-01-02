@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 
 	"github.com/readeem/omixoro/internal/protocol"
@@ -42,6 +44,136 @@ type Config struct {
 	// TUNBypass is the address space TUN routes around.
 	TUNBypass []netip.Prefix
 	Profile   Profile
+}
+
+// Equal reports whether c and other configure a Core identically.
+// Profile.Renames is ignored because a Core does not read it.
+func (c Config) Equal(other Config) bool {
+	return normalizeCore(c.Core) == normalizeCore(other.Core) &&
+		c.Mode == other.Mode &&
+		c.TUN == other.TUN &&
+		c.TUNRedirect == other.TUNRedirect &&
+		c.Tailscale == other.Tailscale &&
+		c.TailnetProxy == other.TailnetProxy &&
+		c.OmixoroRulesDisabled == other.OmixoroRulesDisabled &&
+		c.PrimaryGroup == other.PrimaryGroup &&
+		c.ActiveExit == other.ActiveExit &&
+		c.DNSDestination == other.DNSDestination &&
+		slices.Equal(c.TUNBypass, other.TUNBypass) &&
+		c.Profile.equal(other.Profile)
+}
+
+func normalizeCore(name protocol.CoreName) protocol.CoreName {
+	if name == "" {
+		return protocol.CoreMihomo
+	}
+	return name
+}
+
+func (p Profile) equal(other Profile) bool {
+	return slices.EqualFunc(p.Proxies, other.Proxies, func(a, b Proxy) bool {
+		return a.Name == b.Name && a.Type == b.Type && maps.EqualFunc(a.Options, b.Options, reflect.DeepEqual)
+	}) &&
+		slices.EqualFunc(p.Groups, other.Groups, func(a, b Group) bool {
+			return a.Name == b.Name && a.Type == b.Type && slices.Equal(a.Members, b.Members) && maps.EqualFunc(a.Options, b.Options, reflect.DeepEqual)
+		}) &&
+		maps.EqualFunc(p.SubRules, other.SubRules, func(a, b []Rule) bool {
+			return slices.EqualFunc(a, b, ruleEqual)
+		}) &&
+		slices.EqualFunc(p.Rules, other.Rules, ruleEqual) &&
+		slices.EqualFunc(p.RuleSets, other.RuleSets, func(a, b RuleSet) bool {
+			return a.Name == b.Name && a.Behavior == b.Behavior && slices.Equal(a.Payload, b.Payload)
+		})
+}
+
+func ruleEqual(a, b Rule) bool {
+	return a.Type == b.Type && a.Value == b.Value && a.Target == b.Target &&
+		a.Source == b.Source && slices.Equal(a.Params, b.Params)
+}
+
+// Clone returns a deep copy of c independent of subsequent caller mutations.
+func (c Config) Clone() Config {
+	c.TUNBypass = slices.Clone(c.TUNBypass)
+	c.Profile = c.Profile.clone()
+	return c
+}
+
+func (p Profile) clone() Profile {
+	if p.Proxies != nil {
+		proxies := make([]Proxy, len(p.Proxies))
+		for i, px := range p.Proxies {
+			px.Options = cloneMap(px.Options)
+			proxies[i] = px
+		}
+		p.Proxies = proxies
+	}
+	if p.Groups != nil {
+		groups := make([]Group, len(p.Groups))
+		for i, g := range p.Groups {
+			g.Members = slices.Clone(g.Members)
+			g.Options = cloneMap(g.Options)
+			groups[i] = g
+		}
+		p.Groups = groups
+	}
+	if p.SubRules != nil {
+		subRules := make(map[string][]Rule, len(p.SubRules))
+		for k, rules := range p.SubRules {
+			subRules[k] = cloneRules(rules)
+		}
+		p.SubRules = subRules
+	}
+	p.Rules = cloneRules(p.Rules)
+	if p.RuleSets != nil {
+		sets := make([]RuleSet, len(p.RuleSets))
+		for i, rs := range p.RuleSets {
+			rs.Payload = slices.Clone(rs.Payload)
+			sets[i] = rs
+		}
+		p.RuleSets = sets
+	}
+	p.Renames = maps.Clone(p.Renames)
+	return p
+}
+
+func cloneRules(rules []Rule) []Rule {
+	if rules == nil {
+		return nil
+	}
+	out := make([]Rule, len(rules))
+	for i, r := range rules {
+		r.Params = slices.Clone(r.Params)
+		out[i] = r
+	}
+	return out
+}
+
+func cloneMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		return cloneMap(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, elem := range v {
+			out[i] = cloneValue(elem)
+		}
+		return out
+	case []string:
+		return slices.Clone(v)
+	default:
+		return v
+	}
 }
 
 // Profile is the content of the active subscription, already downloaded and

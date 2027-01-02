@@ -561,6 +561,7 @@ func TestManualRefreshBypassesBackoffAfterRestart(t *testing.T) {
 	call[protocol.Subscription](t, c, protocol.OpSubscriptionAdd, protocol.SubscriptionURLArgs{URL: o.url("/work")})
 	call[protocol.Status](t, c, protocol.OpStart, nil)
 	h.clock.advance(time.Minute)
+	o.set("/work", page{body: strings.ReplaceAll(workYAML, "Berlin", "Paris")})
 	h.core.FailApply(fmt.Errorf("invalid downloaded config: %w", core.ErrInvalid))
 	name := protocol.NameArgs{Name: "127.0.0.1"}
 	if err := callErr(t, c, protocol.OpSubscriptionUpdate, name); err.Code != protocol.CodeRejected {
@@ -689,6 +690,7 @@ func TestALocalFailureDoesNotHoldManualRefreshes(t *testing.T) {
 	call[protocol.Status](t, c, protocol.OpStart, nil)
 	name := protocol.NameArgs{Name: "127.0.0.1"}
 
+	o.set("/work", page{body: strings.ReplaceAll(workYAML, "Berlin", "Paris")})
 	h.core.FailApply(fmt.Errorf("tun device busy"))
 	h.clock.advance(time.Minute)
 	if err := callErr(t, c, protocol.OpSubscriptionUpdate, name); err.Code != protocol.CodeCore {
@@ -1324,4 +1326,91 @@ rules:
 	check(t, c)
 	h.restart(t)
 	check(t, h.dial(t))
+}
+
+type countingCore struct {
+	*fakecore.Core
+	applies atomic.Int32
+}
+
+func (c *countingCore) Apply(ctx context.Context, cfg core.Config) error {
+	c.applies.Add(1)
+	return c.Core.Apply(ctx, cfg)
+}
+
+func TestUnchangedSubscriptionRefreshSkipsCoreApply(t *testing.T) {
+	exitYAML := `
+proxies:
+  - {name: Exit-A, type: trojan, server: exit-a.example, port: 443, password: secret}
+  - {name: Unused, type: trojan, server: unused.example, port: 443, password: secret}
+proxy-groups:
+  - {name: VPS, type: select, proxies: [Exit-A, Unused]}
+rules:
+  - MATCH,VPS
+`
+	o := newOrigin(t)
+	o.set("/work", page{header: titled("Work"), body: workYAML})
+	o.set("/exit", page{header: titled("ExitSub"), body: exitYAML})
+	engine := &countingCore{Core: fakecore.New()}
+	h := serveCore(t, os.Getuid(), engine, o.opts()...)
+	c := h.dial(t)
+
+	call[protocol.Subscription](t, c, protocol.OpSubscriptionAdd, protocol.SubscriptionURLArgs{URL: o.url("/work")})
+	call[protocol.Subscription](t, c, protocol.OpSubscriptionAdd, protocol.SubscriptionURLArgs{URL: o.url("/exit")})
+	call[protocol.Status](t, c, protocol.OpApply, owned(protocol.Settings{
+		Exits:      []protocol.Exit{{Name: "Exit", Subscription: "ExitSub", Config: "Exit-A"}},
+		ActiveExit: "Exit",
+	}))
+	call[protocol.Status](t, c, protocol.OpStart, nil)
+	if got := engine.applies.Load(); got != 1 {
+		t.Fatalf("applies after start = %d, want 1", got)
+	}
+
+	// Identical body with updated usage/interval headers must update metadata without re-applying.
+	h.clock.advance(time.Minute)
+	o.set("/work", page{
+		header: map[string]string{
+			"Profile-Title":           "base64:" + base64.StdEncoding.EncodeToString([]byte("Work")),
+			"Subscription-Userinfo":   "upload=99; download=200; total=1000; expire=1800000000",
+			"Profile-Update-Interval": "12",
+		},
+		body: "# refreshed at 12:01\n" + strings.Replace(workYAML, "mixed-port: 1080", "mixed-port: 2080", 1),
+	})
+	sub := call[protocol.Subscription](t, c, protocol.OpSubscriptionUpdate, protocol.NameArgs{Name: "Work"})
+	if sub.Upload == nil || *sub.Upload != 99 || sub.Interval != 12*3600 || sub.UpdatedAt != h.clock.Now().UnixMilli() {
+		t.Fatalf("refreshed metadata = %+v", sub)
+	}
+	if got := engine.applies.Load(); got != 1 {
+		t.Fatalf("unchanged active refresh called Apply (%d total, want 1)", got)
+	}
+
+	// Changing only an unrelated proxy in an exit source subscription must not re-apply.
+	h.clock.advance(time.Minute)
+	o.set("/exit", page{
+		header: titled("ExitSub"),
+		body:   strings.ReplaceAll(exitYAML, "unused.example", "unused-2.example"),
+	})
+	call[protocol.Subscription](t, c, protocol.OpSubscriptionUpdate, protocol.NameArgs{Name: "ExitSub"})
+	if got := engine.applies.Load(); got != 1 {
+		t.Fatalf("unrelated exit-sub refresh called Apply (%d total, want 1)", got)
+	}
+
+	// A real proxy change in the active subscription must re-apply.
+	h.clock.advance(time.Minute)
+	o.set("/work", page{header: titled("Work"), body: strings.ReplaceAll(workYAML, "Berlin", "Paris")})
+	call[protocol.Subscription](t, c, protocol.OpSubscriptionUpdate, protocol.NameArgs{Name: "Work"})
+	if got := engine.applies.Load(); got != 2 {
+		t.Fatalf("changed active refresh applies = %d, want 2", got)
+	}
+
+	// A real change to the referenced exit proxy must re-apply.
+	h.clock.advance(time.Minute)
+	o.set("/exit", page{
+		header: titled("ExitSub"),
+		body:   strings.ReplaceAll(exitYAML, "exit-a.example", "exit-b.example"),
+	})
+	call[protocol.Subscription](t, c, protocol.OpSubscriptionUpdate, protocol.NameArgs{Name: "ExitSub"})
+	if got := engine.applies.Load(); got != 3 {
+		t.Fatalf("changed exit-sub refresh applies = %d, want 3", got)
+	}
 }

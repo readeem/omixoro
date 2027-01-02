@@ -11,8 +11,10 @@ CursorSurface {
   property int rowIndex: -1
   property bool pendingChoice: false
   property bool acceptsDoubleClick: false
+  property bool fadeBackground: true
   property color restFill: "transparent"
   readonly property alias hovered: navMouse.containsMouse
+  readonly property bool showFade: fadeBackground && (current || pendingChoice || hasCursor)
   readonly property color fadeFill: current ? Util.alpha(theme.accent, hasCursor ? 0.4 : 0.28)
     : (pendingChoice ? Util.alpha(theme.accent, hasCursor ? 0.16 : 0.08) : Util.alpha(theme.foreground, 0.1))
 
@@ -23,14 +25,17 @@ CursorSurface {
   foreground: theme.foreground
   radius: theme.controlRadius
   borderSpec: Border.none()
-  color: restFill
-  gradient: current || pendingChoice || hasCursor ? fade : null
+  color: showFade ? "transparent" : restFill
 
-  Gradient {
-    id: fade
-    orientation: Gradient.Horizontal
-    GradientStop { position: 0; color: navRow.fadeFill }
-    GradientStop { position: 1; color: navRow.restFill.a > 0 ? navRow.restFill : Util.alpha(navRow.fadeFill, 0) }
+  Rectangle {
+    anchors.fill: parent
+    radius: navRow.radius
+    visible: navRow.showFade
+    gradient: Gradient {
+      orientation: Gradient.Horizontal
+      GradientStop { position: 0; color: navRow.fadeFill }
+      GradientStop { position: 1; color: navRow.restFill.a > 0 ? navRow.restFill : Util.alpha(navRow.fadeFill, 0) }
+    }
   }
 
   MouseArea {

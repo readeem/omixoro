@@ -25,9 +25,12 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/readeem/mixray/component/dialer"
+	"github.com/readeem/mixray/component/geodata/router"
 	"github.com/readeem/mixray/component/resolver"
+	"github.com/readeem/mixray/constant/features"
 	"github.com/readeem/mixray/tunnel"
 	"github.com/readeem/mixray/tunnel/statistic"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/readeem/omixoro/internal/core"
 	"github.com/readeem/omixoro/internal/fetch"
@@ -2042,5 +2045,129 @@ func TestDialDownloadWithoutTUNDefaultInterfaceDoesNotTriggerDirectFallback(t *t
 	_, err := downloader.Get(t.Context(), fetch.Request{URL: "https://example.com/sub"})
 	if !errors.Is(err, fetch.ErrDirectRequired) {
 		t.Fatalf("with TUN default interface present: got %v, want fetch.ErrDirectRequired", err)
+	}
+}
+
+func TestIdenticalApplyIsANoOp(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	cfg := testConfig()
+	c := running(t, cfg)
+
+	dial, err := c.PrepareProbe(t.Context(), "Local", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Identical Apply (including default core normalization and ignored Renames) must not reload.
+	same := testConfig()
+	same.Core = protocol.CoreMihomo
+	same.Profile.Renames = map[string]string{"Old": "Local"}
+	if err := c.Apply(t.Context(), same); err != nil {
+		t.Fatalf("identical apply: %v", err)
+	}
+	conn, err := dial(t.Context())
+	if err != nil {
+		t.Fatalf("probe cancelled by identical apply: %v", err)
+	}
+	conn.Close()
+
+	// Installing a new GeoSite.dat must force the next Apply to reload even if cfg is unchanged.
+	files := c.Geodata(core.Profile{Rules: []core.Rule{{Type: "GEOSITE", Value: "cn", Target: "DIRECT"}}})
+	if len(files) != 1 {
+		t.Fatalf("geodata files = %+v", files)
+	}
+	list := &router.GeoSiteList{Entry: []*router.GeoSite{
+		{CountryCode: "CN", Domain: []*router.Domain{{Type: router.Domain_Domain, Value: "example.cn"}}},
+	}}
+	data, err := proto.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(filepath.Dir(files[0].Path), ".geosite-test")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(files[0].Path) })
+	if err := c.InstallGeodata(files[0], tmp, core.Profile{}); err != nil {
+		t.Fatal(err)
+	}
+
+	dialAfterGeo, err := c.PrepareProbe(t.Context(), "Local", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Apply(t.Context(), cfg); err != nil {
+		t.Fatalf("apply after geosite install: %v", err)
+	}
+	conn, err = dialAfterGeo(t.Context())
+	if conn != nil {
+		conn.Close()
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("probe after geosite reload returned %v, want context.Canceled", err)
+	}
+}
+
+func TestLiveReloadKeepsTUNAcrossIPv6Change(t *testing.T) {
+	if !features.WithGVisor {
+		t.Skip("TUN reload test needs the gVisor build tag")
+	}
+	if os.Getenv("OMIXORO_TUN_RELOAD_TEST") == "run" {
+		t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "system_bus_socket"))
+		cfg := testConfig()
+		cfg.TUN = true
+		c := running(t, cfg)
+
+		before, err := net.InterfaceByName(tunDevice)
+		if err != nil {
+			t.Fatalf("tun before reload: %v", err)
+		}
+		if out, err := exec.Command("ip", "-6", "addr", "add", "fd00:1234::2/64", "dev", "uplink0").CombinedOutput(); err != nil {
+			t.Fatalf("add ipv6 address: %v\n%s", err, out)
+		}
+
+		changed := testConfig()
+		changed.TUN = true
+		changed.Profile.Rules = append([]core.Rule{{Type: "DOMAIN", Value: "reloaded.example", Target: "DIRECT", Source: protocol.SourceUser}}, changed.Profile.Rules...)
+		if err := c.Apply(t.Context(), changed); err != nil {
+			t.Fatalf("reload with ipv6 present: %v", err)
+		}
+
+		after, err := net.InterfaceByName(tunDevice)
+		if err != nil {
+			t.Fatalf("tun after reload: %v", err)
+		}
+		if after.Index != before.Index {
+			t.Fatalf("TUN was recreated on reload: ifindex %d -> %d", before.Index, after.Index)
+		}
+		return
+	}
+
+	for _, tool := range []string{"unshare", "ip"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("TUN reload test needs " + tool)
+		}
+	}
+	if err := exec.Command("unshare", "--user", "--map-root-user", "--net", "true").Run(); err != nil {
+		t.Skip("unprivileged network namespaces are unavailable")
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	command := exec.CommandContext(ctx, "unshare", "--user", "--map-root-user", "--net", "sh", "-eu", "-c", `
+ip link set lo up
+ip link add uplink0 type dummy
+ip addr add 192.0.2.2/24 dev uplink0
+ip link set uplink0 up
+ip route add default dev uplink0
+exec "$1" -test.v -test.run='^TestLiveReloadKeepsTUNAcrossIPv6Change$'
+`, "tun-reload-test", binary)
+	command.Env = append(os.Environ(), "OMIXORO_TUN_RELOAD_TEST=run")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("isolated TUN reload test failed: %v\n%s", err, output)
 	}
 }

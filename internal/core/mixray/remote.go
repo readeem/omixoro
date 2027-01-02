@@ -121,6 +121,7 @@ func (c *Core) InstallGeodata(f core.GeodataFile, path string, p core.Profile) e
 	switch filepath.Base(f.Path) {
 	case filepath.Base(constant.Path.GeoSite()):
 		geodata.ClearGeoSiteCache()
+		c.reloadSite = true
 	case filepath.Base(constant.Path.MMDB()):
 		c.reloadIP = true
 	case filepath.Base(constant.Path.ASN()):
